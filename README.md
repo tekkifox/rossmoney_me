@@ -289,26 +289,27 @@ tags it used to push had no consumer. The workflow that built them and the Compo
 named the `dev` tag have both been removed.
 
 Publishing the production image does not deploy it by talking to Portainer. `cms-publish.yml`
-ends by joining the tailnet and running, over SSH, a single `fleet-deploy` command on the
-fleet's `mgmt` host. The deploy seat there pulls and recreates the named stack on the named
-host, and refuses a stack its host does not declare, so a stack has to exist in the fleet
+ends by joining the tailnet and asking the deploy gateway, over SSH, to deploy the
+`rossmoney-cms` stack on the `rossmoney` host. The gateway accepts only hosts and stacks in its
+own allowlist, refuses a stack the host does not declare, and supplies the deploy source
+credential when it forwards the request. This repository holds only the gateway key, and the
+job names the gateway and the stack, never the seat. A stack has to exist in the fleet
 inventory before this job can deploy it.
 
 The job does not call the fleet's reusable deploy workflow: that workflow lives in a private
 repository, and GitHub refuses to load a workflow in a public repository that calls a
 reusable workflow in a private one, so the call would fail before any job ran. The steps
-here are a small copy of it — one SSH command — and the seat does the
-validation.
+here are a small copy of it — one SSH command — and the gateway does the validation.
 
-The job needs two repository secrets:
+The job needs three repository secrets:
 
-- `DEPLOY_SSH_KEY` — the private half of the deploy-only key installed on `mgmt`;
-- `DEPLOY_SEAT_HOST` — the seat's address, kept out of this repository because it is
-  public and must not publish a real hostname.
+- `TS_AUTHKEY` — a reusable ephemeral tailnet auth key for the runner;
+- `DEPLOY_GATEWAY_SSH_KEY` — the private half of the CI key the gateway accepts;
+- `DEPLOY_GATEWAY_KNOWN_HOSTS` — the gateway's pinned host keys.
 
-Until `DEPLOY_SSH_KEY` exists in this repository the deploy step fails; the image build and
-its publish to ghcr.io still succeed. The job only runs on `main`, so the first push to `main`
-after the key is added is the real proof that the deploy works.
+Until these secrets exist in this repository the deploy step fails; the image build and its
+publish to ghcr.io still succeed. The job only runs on `main`, so the first push to `main`
+after the secrets are added is the real proof that the deploy works.
 
 Dangling image cleanup is handled by watchtower on the host, with
 `WATCHTOWER_CLEANUP=true` on a weekly schedule. Nothing in this repository prunes

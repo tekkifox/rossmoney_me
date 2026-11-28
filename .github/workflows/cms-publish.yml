@@ -81,6 +81,10 @@ jobs:
   # It runs on a GitHub-hosted runner, joins the tailnet with a reusable
   # ephemeral auth key, and authenticates to the gateway with its own key and
   # pinned host key.
+  #
+  # The gateway validates the host and stack and supplies the deploy source
+  # credential when it forwards the request. This repository holds only the
+  # gateway key; it names the gateway and the stack, never the seat.
   deploy:
     name: Deploy the CMS
     needs: build
@@ -109,7 +113,7 @@ jobs:
       - name: Ask the deploy gateway to deploy
         run: |
           set -euo pipefail
-          ssh -i "$HOME/.ssh/gateway" \
+          ssh -T -i "$HOME/.ssh/gateway" \
             -o IdentitiesOnly=yes -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/gateway_known_hosts" \
