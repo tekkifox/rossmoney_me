@@ -194,6 +194,36 @@ The admin host-usage view opens on the first source that has samples in the
 selected range (one grouped query), falling back to the first source only when
 none has samples. An explicit `?host=` that still exists is always honoured.
 
+## Admin two-factor authentication
+
+TOTP is optional per user and enforced in `users.hooks.beforeLogin`
+(`src/utilities/totp/loginGate.ts`): an enrolled user must send a current code
+with the password, so no token exists before the second factor is checked. The
+stock login view cannot carry an extra field, so
+`admin.components.views.login` is replaced by `components/admin/TotpLoginView`;
+keep the `field-email`/`field-password` ids, they are what the Playwright
+helpers fill. The enrolment screen is `/admin/totp`.
+
+- Collections `totp-credentials` and `totp-recovery-codes` are closed to REST,
+  GraphQL and the admin UI; only server code and the CLI touch them. The secret
+  is AES-256-GCM encrypted (`TOTP_ENCRYPTION_KEY`, else `PAYLOAD_SECRET`);
+  recovery codes are stored as salted hashes and used once.
+- Recovery codes are accepted **at login only**. Regenerating them or disabling
+  the factor requires a current authenticator code; a recovery code is refused
+  before verification (so the refusal does not spend it). A user who lost the
+  authenticator signs in with a recovery code, then the operator uses
+  `TOTP_BREAK_GLASS=1` or `clear:totp` — the factor is never removable with a
+  backup code alone.
+- `TOTP_REQUIRED=1` refuses users without an enrolment. Off by default.
+- Break-glass: `TOTP_BREAK_GLASS=1` skips the factor at login and logs each
+  skip. Clear one user with
+  `pnpm --filter payload-cms run clear:totp -- --email <address> --apply`
+  (dry run without `--apply`).
+- Tests: `tests/int/totp-core.int.spec.ts` (window, replay, hashing,
+  encryption), `tests/int/totp-login.int.spec.ts` (login with/without a factor,
+  recovery codes, lockout, break-glass, `TOTP_REQUIRED`), and
+  `tests/e2e/totp.e2e.spec.ts` (enrol then log in).
+
 ## Public repository: no real hosts or secrets in documentation
 
 This repository is public. Documentation — `README.md`, any other `*.md`, and any `*.example` env

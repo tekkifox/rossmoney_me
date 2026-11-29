@@ -1,5 +1,7 @@
 import type { CollectionConfig } from 'payload'
 
+import { totpEndpoints } from '../../endpoints/totp'
+import { totpLoginGate } from '../../utilities/totp/loginGate'
 import { authenticated } from '../../access/authenticated'
 
 /**
@@ -65,5 +67,20 @@ export const Users: CollectionConfig = {
       type: 'text',
     },
   ],
+  /**
+   * Unauthenticated endpoints for the second factor. They live on this
+   * collection only for their URL (`/api/users/totp/...`) and act solely on the
+   * signed-in user. See `endpoints/totp.ts`.
+   */
+  endpoints: totpEndpoints,
+  hooks: {
+    /**
+     * Runs after the password is verified and before a token is signed. A user
+     * with a confirmed enrolment must supply a valid code (or a recovery code)
+     * in the same request, so no half-authenticated session exists. API keys do
+     * not go through this hook.
+     */
+    beforeLogin: [totpLoginGate],
+  },
   timestamps: true,
 }
