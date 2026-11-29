@@ -4,11 +4,12 @@
 // instance and the throwaway MongoDB from the test global setup. These are the
 // assertions that matter for the security claim: a token exists only after the
 // code was checked, and a lost factor never locks the operator out.
-import type { Payload } from 'payload'
+import type { Payload, PayloadRequest } from 'payload'
 import { getPayload } from 'payload'
 import { Secret, TOTP } from 'otpauth'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
+import { totpEndpoints } from '@/endpoints/totp'
 import { encryptTotpSecret } from '@/utilities/totp/crypto'
 import {
   TOTP_CODE_INVALID_MESSAGE,
@@ -18,6 +19,7 @@ import {
 } from '@/utilities/totp/messages'
 import {
   confirmCredential,
+  countUnusedRecoveryCodes,
   findCredential,
   replaceRecoveryCodes,
   savePendingSecret,
@@ -35,6 +37,7 @@ let payload: Payload
 let userId: number | string
 let secret: string
 let recoveryCodes: string[] = []
+let replacementCodes: string[] = []
 let previousPayloadSecret: string | undefined
 let previousBreakGlass: string | undefined
 let previousRequired: string | undefined
@@ -83,6 +86,36 @@ const resetCredentialState = async () => {
     where: { id: { equals: credential!.id } },
     data: { failedAttempts: 0, lastFailedAt: null, lastUsedStep: null, lockedUntil: null },
   })
+}
+
+const callEndpoint = async (path: string, code: string) => {
+  const endpoint = totpEndpoints.find((entry) => entry.path === path)
+  if (!endpoint) {
+    throw new Error(`No endpoint registered for ${path}`)
+  }
+
+  const user = await payload.findByID({
+    collection: 'users',
+    id: userId,
+    depth: 0,
+    overrideAccess: true,
+  })
+
+  const req = {
+    context: {},
+    data: { code },
+    headers: new Headers(),
+    payload,
+    user,
+  } as unknown as PayloadRequest
+
+  const response = await endpoint.handler(req)
+  const body = (await response.json()) as {
+    errors?: Array<{ message: string }>
+    recoveryCodes?: string[]
+  }
+
+  return { status: response.status, body }
 }
 
 const enrol = async () => {
@@ -252,5 +285,69 @@ describe('login with a second factor', () => {
     const result = await login(OTHER_EMAIL, PASSWORD)
 
     expect(result.token).toBeTruthy()
+  })
+
+  describe('management actions require the authenticator', () => {
+    it('refuses to disable with a recovery code and leaves the factor enabled', async () => {
+      await resetCredentialState()
+      const before = await countUnusedRecoveryCodes(payload, userId)
+
+      const result = await callEndpoint('/totp/disable', recoveryCodes[1])
+
+      expect(result.status).toBe(400)
+      expect(result.body.errors?.[0]?.message).toBe(
+        'Enter the current code from your authenticator app.',
+      )
+      expect(await findCredential(payload, userId)).not.toBeNull()
+      // Refused before verification, so the backup code is still usable.
+      expect(await countUnusedRecoveryCodes(payload, userId)).toBe(before)
+    })
+
+    it('refuses to replace recovery codes with a recovery code', async () => {
+      const before = await countUnusedRecoveryCodes(payload, userId)
+
+      const result = await callEndpoint('/totp/recovery-codes', recoveryCodes[1])
+
+      expect(result.status).toBe(400)
+      expect(await countUnusedRecoveryCodes(payload, userId)).toBe(before)
+    })
+
+    it('still accepts that recovery code at login', async () => {
+      await expect(login(EMAIL, PASSWORD, recoveryCodes[1])).resolves.toBeTruthy()
+    })
+
+    it('replaces the recovery codes with an authenticator code', async () => {
+      await resetCredentialState()
+
+      const result = await callEndpoint(
+        '/totp/recovery-codes',
+        codeForStep(secret, currentStep()),
+      )
+
+      expect(result.status).toBe(200)
+      expect(result.body.recoveryCodes).toHaveLength(10)
+      expect(result.body.recoveryCodes).not.toEqual(recoveryCodes)
+      replacementCodes = result.body.recoveryCodes ?? []
+      expect(await countUnusedRecoveryCodes(payload, userId)).toBe(10)
+    })
+
+    it('refuses to disable with one of the replacement recovery codes', async () => {
+      await resetCredentialState()
+
+      const result = await callEndpoint('/totp/disable', replacementCodes[0])
+
+      expect(result.status).toBe(400)
+      expect(await findCredential(payload, userId)).not.toBeNull()
+    })
+
+    it('disables with an authenticator code', async () => {
+      await resetCredentialState()
+
+      const result = await callEndpoint('/totp/disable', codeForStep(secret, currentStep()))
+
+      expect(result.status).toBe(200)
+      expect(result.body).toEqual({ enabled: false })
+      expect(await findCredential(payload, userId)).toBeNull()
+    })
   })
 })

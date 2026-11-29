@@ -34,7 +34,7 @@ import {
   TOTP_LOCKED_MESSAGE,
   TOTP_UNAVAILABLE_MESSAGE,
 } from '@/utilities/totp/messages'
-import { verifyTotpCode } from '@/utilities/totp/totp'
+import { looksLikeRecoveryCode, verifyTotpCode } from '@/utilities/totp/totp'
 import { verifyUserCode } from '@/utilities/totp/verify'
 
 const noStore = { 'Cache-Control': 'private, no-store' }
@@ -146,11 +146,17 @@ const confirmTotp: Endpoint['handler'] = async (req) => {
   return json({ enabled: true, recoveryCodes })
 }
 
-/** A management action needs a current code so a hijacked session cannot rotate or remove the factor. */
-const verifyManagementCode = async (
-  req: PayloadRequest,
-  options: { allowRecoveryCode: boolean },
-): Promise<Response | null> => {
+/**
+ * A management action needs a current **authenticator** code so a hijacked
+ * session cannot rotate or remove the factor.
+ *
+ * A recovery code proves a way back into a session, not ownership of the
+ * device, so it is accepted at login only. When one is submitted here it is
+ * refused before verification, which also means the refusal does not burn the
+ * user's remaining backup code; the `method` check below stays as a second
+ * line of defence.
+ */
+const verifyManagementCode = async (req: PayloadRequest): Promise<Response | null> => {
   const user = requireUser(req)
   const body = await readBody(req)
   const code = typeof body.code === 'string' ? body.code : ''
@@ -160,9 +166,13 @@ const verifyManagementCode = async (
     return fail('Two-factor authentication is not enabled for this user.', 400)
   }
 
+  if (looksLikeRecoveryCode(code)) {
+    return fail('Enter the current code from your authenticator app.', 400)
+  }
+
   const result = await verifyUserCode({ payload: req.payload, credential, code })
   if (result.ok) {
-    if (!options.allowRecoveryCode && result.method === 'recovery') {
+    if (result.method !== 'authenticator') {
       return fail('Enter the current code from your authenticator app.', 400)
     }
     return null
@@ -181,7 +191,7 @@ const verifyManagementCode = async (
 }
 
 const regenerateRecoveryCodes: Endpoint['handler'] = async (req) => {
-  const rejection = await verifyManagementCode(req, { allowRecoveryCode: true })
+  const rejection = await verifyManagementCode(req)
   if (rejection) {
     return rejection
   }
@@ -197,7 +207,7 @@ const regenerateRecoveryCodes: Endpoint['handler'] = async (req) => {
 }
 
 const disableTotp: Endpoint['handler'] = async (req) => {
-  const rejection = await verifyManagementCode(req, { allowRecoveryCode: true })
+  const rejection = await verifyManagementCode(req)
   if (rejection) {
     return rejection
   }

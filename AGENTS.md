@@ -208,6 +208,12 @@ helpers fill. The enrolment screen is `/admin/totp`.
   GraphQL and the admin UI; only server code and the CLI touch them. The secret
   is AES-256-GCM encrypted (`TOTP_ENCRYPTION_KEY`, else `PAYLOAD_SECRET`);
   recovery codes are stored as salted hashes and used once.
+- Recovery codes are accepted **at login only**. Regenerating them or disabling
+  the factor requires a current authenticator code; a recovery code is refused
+  before verification (so the refusal does not spend it). A user who lost the
+  authenticator signs in with a recovery code, then the operator uses
+  `TOTP_BREAK_GLASS=1` or `clear:totp` — the factor is never removable with a
+  backup code alone.
 - `TOTP_REQUIRED=1` refuses users without an enrolment. Off by default.
 - Break-glass: `TOTP_BREAK_GLASS=1` skips the factor at login and logs each
   skip. Clear one user with

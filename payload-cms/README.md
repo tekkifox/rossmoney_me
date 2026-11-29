@@ -116,7 +116,11 @@ authenticator**. The page shows a QR code and a manual key, both generated for
 that user; enter the current code to turn the factor on, then save the ten
 recovery codes it shows. The codes are displayed once — only salted hashes are
 stored. Replacing the recovery codes or turning the factor off requires a
-current code, so a stolen open session cannot remove the factor silently.
+current **authenticator** code, so neither a stolen open session nor a stolen
+unused recovery code can remove the factor. Recovery codes are accepted at login
+only; a management action refuses one before verifying it, so trying does not
+burn the code. Someone who has lost their authenticator signs in with a recovery
+code and then uses the break-glass switch or the clear command below.
 
 The authenticator secret leaves the server exactly once, in the setup response
 to the user who is enrolling. It is stored encrypted with AES-256-GCM (key
@@ -181,8 +185,10 @@ the break-glass value and restart.
 | `TOTP_REQUIRED` | `1` refuses logins without an enrolment. Unset in normal operation. |
 
 What is deliberately not included: passkeys/WebAuthn, "remember this device",
-and SMS. Recovery codes are the only backup factor. The CLI clear command and
-the break-glass switch cover a lost device.
+and SMS. Recovery codes are the only backup factor, and they only sign you in —
+they cannot replace the codes or turn the factor off. A lost authenticator is
+therefore handled by the break-glass switch or the CLI clear command, not from
+inside the session a recovery code opens.
 
 Two paths are worth knowing about because they cannot carry the code:
 

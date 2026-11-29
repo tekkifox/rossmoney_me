@@ -309,11 +309,17 @@ export const TotpSettingsPanel = ({ apiBase }: { apiBase: string }) => {
             Two-factor authentication is on. Recovery codes remaining:{' '}
             {status?.recoveryCodesRemaining ?? 0}.
           </p>
+          <p>
+            Replacing the recovery codes or turning the factor off needs the current code from your
+            authenticator app. Recovery codes only sign you in and cannot do either. If you have
+            lost your authenticator, sign in with a recovery code, then ask the operator to run{' '}
+            <code>clear:totp</code> or enable the break-glass switch.
+          </p>
 
           <form onSubmit={regenerate}>
             <div className="field-type text">
               <label className="field-label" htmlFor="totp-regenerate-code">
-                Current code to replace the recovery codes
+                Current code from your authenticator app to replace the recovery codes
               </label>
               <div className="field-type__wrap">
                 <input
@@ -341,7 +347,7 @@ export const TotpSettingsPanel = ({ apiBase }: { apiBase: string }) => {
           <form onSubmit={disable} style={{ marginTop: '1rem' }}>
             <div className="field-type text">
               <label className="field-label" htmlFor="totp-disable-code">
-                Current code to turn two-factor authentication off
+                Current code from your authenticator app to turn two-factor authentication off
               </label>
               <div className="field-type__wrap">
                 <input
