@@ -96,6 +96,105 @@ Basic access control is setup to limit access to various content based based on 
 
 For more details on how to extend this functionality, see the [Payload Access Control](https://payloadcms.com/docs/access-control/overview#access-control) docs.
 
+## Admin two-factor authentication
+
+The admin login accepts an authenticator app (TOTP, RFC 6238) as an optional
+second step. A user without an enrolment signs in exactly as before; a user who
+has enrolled must present a current six-digit code, or one of their recovery
+codes, in the same request as the password. The check runs in
+`users.hooks.beforeLogin`, after the password is verified and before Payload
+signs a token, so there is no half-authenticated session to use against the REST
+or GraphQL API. API-key requests (the notification bot) do not use the local
+strategy and are unaffected. Because GraphQL's login mutation has no field for
+the code, an enrolled user signs in through the admin or `POST
+/api/users/login` with `{ "email", "password", "totp" }`.
+
+### Enrolling
+
+Open `/admin/totp` from the sidebar (or visit it directly) and choose **Set up
+authenticator**. The page shows a QR code and a manual key, both generated for
+that user; enter the current code to turn the factor on, then save the ten
+recovery codes it shows. The codes are displayed once — only salted hashes are
+stored. Replacing the recovery codes or turning the factor off requires a
+current code, so a stolen open session cannot remove the factor silently.
+
+The authenticator secret leaves the server exactly once, in the setup response
+to the user who is enrolling. It is stored encrypted with AES-256-GCM (key
+derived with HKDF from `TOTP_ENCRYPTION_KEY`, or from `PAYLOAD_SECRET` when that
+is unset), the two collections that hold it (`totp-credentials`,
+`totp-recovery-codes`) refuse every REST and GraphQL operation and are hidden in
+the admin, and no handler logs a secret or a code. Changing the key material in
+use makes stored secrets unreadable; the remedy is the clear command below and
+re-enrolment.
+
+### Rate limiting
+
+`/api/users/login` keeps its existing per-address limit (ten attempts per ten
+minutes, shared through MongoDB; see `src/proxy.ts`). Wrong authenticator or
+recovery codes additionally count against the account: after the collection's
+`maxLoginAttempts` (Payload's default is five) the second factor locks for its
+`lockTime` (ten minutes by default), and even a correct code is refused until
+the lock expires. A correct code clears the count. A wrong code is answered with
+401 like a wrong password, and the failed attempt is written outside the login
+transaction so a rolled-back login cannot erase it.
+
+### Break-glass: never locked out
+
+Two independent escapes exist. Use them for a lost phone, a lost recovery-code
+sheet, or to bootstrap the first admin when `TOTP_REQUIRED` is on.
+
+1. **Login-boundary switch.** Set `TOTP_BREAK_GLASS=1` on the CMS and restart
+   it. Every login then skips the second factor (an enrolled user's password is
+   enough) and each skipped login writes a `[totp] break-glass active …` warning
+   with the user id, so the window is auditable in the log. Stored enrolments
+   are untouched; unset the variable and restart to restore the factor. Only the
+   exact value `1` enables it.
+
+2. **Clear one user's factor.** With the same database environment variables the
+   CMS uses:
+
+   ```bash
+   # dry run: shows the enrolment and any password lock
+   pnpm --filter payload-cms run clear:totp -- --email admin@example.com
+   # delete it, and clear Payload's password lockout for that account
+   pnpm --filter payload-cms run clear:totp -- --email admin@example.com --apply
+   # or select by document id
+   pnpm --filter payload-cms run clear:totp -- --id 665f00000000000000000000 --apply
+   ```
+
+   The command removes the encrypted secret, the replay and failure counters,
+   and every recovery code. It is a dry run unless `--apply` is passed and is
+   safe to run more than once. Restart is not needed.
+
+### Requiring the second factor for everyone
+
+Set `TOTP_REQUIRED=1` to refuse a password login from any user without a
+confirmed enrolment. It is **off** in this change. Enrol users first, or
+bootstrap with `TOTP_BREAK_GLASS=1`, sign in, enrol at `/admin/totp`, then remove
+the break-glass value and restart.
+
+| Variable | Effect |
+| --- | --- |
+| `TOTP_ENCRYPTION_KEY` | Key material for the encrypted secret. `openssl rand -base64 32`. Optional; falls back to `PAYLOAD_SECRET`. Changing it orphans existing enrolments. |
+| `TOTP_ISSUER` | Name shown in authenticator apps. Defaults to `Ross Money CMS`. |
+| `TOTP_BREAK_GLASS` | `1` disables the second factor at login (logged per use). Unset in normal operation. |
+| `TOTP_REQUIRED` | `1` refuses logins without an enrolment. Unset in normal operation. |
+
+What is deliberately not included: passkeys/WebAuthn, "remember this device",
+and SMS. Recovery codes are the only backup factor. The CLI clear command and
+the break-glass switch cover a lost device.
+
+Two paths are worth knowing about because they cannot carry the code:
+
+- Payload's bundled "forgot password" screen resets the password and then runs
+  the same `beforeLogin` hook, so an enrolled user cannot complete it without a
+  code. Use `TOTP_BREAK_GLASS=1` for that reset, or clear the factor with the CLI
+  and re-enrol afterwards. This is fail-closed on purpose: the mailbox alone must
+  not produce a session that skips the second factor.
+- API keys are a machine credential and do not pass through the local login
+  strategy, so they are not gated by TOTP. The notification bot's key keeps
+  working; revoke it if it is ever exposed.
+
 ## Layout Builder
 
 Create unique page layouts for any type of content using a powerful layout builder. This template comes pre-configured with the following layout building blocks:

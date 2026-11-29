@@ -187,6 +187,16 @@ ARCHVIEW_SCOPE=archview:read
 # ArchView sources collection.
 ARCHVIEW_SECRET_KEY=your-archview-secret-key
 
+# Admin two-factor authentication. Optional key material for encrypting
+# authenticator secrets at rest (`openssl rand -base64 32`); when unset it is
+# derived from PAYLOAD_SECRET. Leave the two switches unset in normal
+# operation: TOTP_BREAK_GLASS=1 skips the second factor at login (and logs each
+# skip), TOTP_REQUIRED=1 refuses logins without an enrolment. See
+# payload-cms/README.md, "Admin two-factor authentication".
+# TOTP_ENCRYPTION_KEY=
+# TOTP_BREAK_GLASS=
+# TOTP_REQUIRED=
+
 # Host sampling runs on exactly one deployment. Give each deployment its own
 # short HOST_SAMPLER_INSTANCE and point HOST_SAMPLER_OWNER at the one allowed
 # to sample. An owner set without an instance means nobody samples.

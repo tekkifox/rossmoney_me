@@ -76,6 +76,8 @@ export interface Config {
     'archview-sources': ArchviewSource;
     'archview-snapshots': ArchviewSnapshot;
     'host-samples': HostSample;
+    'totp-credentials': TotpCredential;
+    'totp-recovery-codes': TotpRecoveryCode;
     redirects: Redirect;
     forms: Form;
     'form-submissions': FormSubmission;
@@ -101,6 +103,8 @@ export interface Config {
     'archview-sources': ArchviewSourcesSelect<false> | ArchviewSourcesSelect<true>;
     'archview-snapshots': ArchviewSnapshotsSelect<false> | ArchviewSnapshotsSelect<true>;
     'host-samples': HostSamplesSelect<false> | HostSamplesSelect<true>;
+    'totp-credentials': TotpCredentialsSelect<false> | TotpCredentialsSelect<true>;
+    'totp-recovery-codes': TotpRecoveryCodesSelect<false> | TotpRecoveryCodesSelect<true>;
     redirects: RedirectsSelect<false> | RedirectsSelect<true>;
     forms: FormsSelect<false> | FormsSelect<true>;
     'form-submissions': FormSubmissionsSelect<false> | FormSubmissionsSelect<true>;
@@ -294,7 +298,7 @@ export interface Page {
    */
   liveUrl?: string | null;
   /**
-   * Legacy: URL of the ArchView instance for this project (e.g. https://archview.vortexservers.co.uk). Prefer the ArchView source relation below.
+   * Legacy: URL of the ArchView instance for this project (e.g. https://archview.vortexservers.co.uk). Prefer the ArchView source relation below. Like the source origin, it must use https:// unless the host ends in .ts.net.
    */
   archviewUrl?: string | null;
   /**
@@ -737,7 +741,7 @@ export interface ArchviewSource {
    */
   name: string;
   /**
-   * The instance root, for example https://archview.example.com. Its token is only ever sent to this origin.
+   * The instance root, for example https://archview.example.com. A public origin must use https://; plain http is accepted only for a Tailscale host ending in .ts.net, where WireGuard already encrypts the tailnet traffic (for example http://deploy-seat.tail81cbd2.ts.net:8083). Its token is only ever sent to this origin.
    */
   origin: string;
   /**
@@ -977,6 +981,35 @@ export interface HostSample {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "totp-credentials".
+ */
+export interface TotpCredential {
+  id: string;
+  user: string | User;
+  secret: string;
+  confirmedAt?: string | null;
+  lastUsedStep?: number | null;
+  failedAttempts?: number | null;
+  lastFailedAt?: string | null;
+  lockedUntil?: string | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "totp-recovery-codes".
+ */
+export interface TotpRecoveryCode {
+  id: string;
+  user: string | User;
+  codeHash: string;
+  salt: string;
+  usedAt?: string | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "redirects".
  */
 export interface Redirect {
@@ -1164,6 +1197,14 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'host-samples';
         value: string | HostSample;
+      } | null)
+    | ({
+        relationTo: 'totp-credentials';
+        value: string | TotpCredential;
+      } | null)
+    | ({
+        relationTo: 'totp-recovery-codes';
+        value: string | TotpRecoveryCode;
       } | null)
     | ({
         relationTo: 'redirects';
@@ -1634,6 +1675,33 @@ export interface HostSamplesSelect<T extends boolean = true> {
   networkRxMB?: T;
   networkTxMB?: T;
   updatedAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "totp-credentials_select".
+ */
+export interface TotpCredentialsSelect<T extends boolean = true> {
+  user?: T;
+  secret?: T;
+  confirmedAt?: T;
+  lastUsedStep?: T;
+  failedAttempts?: T;
+  lastFailedAt?: T;
+  lockedUntil?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "totp-recovery-codes_select".
+ */
+export interface TotpRecoveryCodesSelect<T extends boolean = true> {
+  user?: T;
+  codeHash?: T;
+  salt?: T;
+  usedAt?: T;
+  updatedAt?: T;
+  createdAt?: T;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
