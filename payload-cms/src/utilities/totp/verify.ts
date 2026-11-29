@@ -25,7 +25,7 @@ import { looksLikeRecoveryCode, verifyTotpCode } from './totp'
 
 export type TotpCodeResult =
   | { ok: true; method: 'authenticator' | 'recovery' }
-  | { ok: false; reason: 'invalid' | 'locked' | 'missing' | 'unavailable' }
+  | { ok: false; reason: 'invalid' | 'locked' | 'missing' | 'replayed' | 'unavailable' }
 
 export const verifyUserCode = async ({
   payload,
@@ -87,11 +87,23 @@ export const verifyUserCode = async ({
     return { ok: false, reason: 'invalid' }
   }
 
-  await consumeCredentialStep({
+  // The code verified against the step read above, but only the caller that
+  // wins this conditional write may proceed. A concurrent login presenting the
+  // same code loses here and is refused like an invalid code.
+  //
+  // A replay is deliberately not counted as a failed attempt: the code is
+  // already spent, so the attempt cannot succeed, and counting it would let a
+  // double-submitted form (or a client retrying a timed-out response) burn the
+  // account's lock budget and lock out the user holding the real device.
+  const claimed = await consumeCredentialStep({
     payload,
     credentialId: prepared.id,
     step: verification.step,
   })
+
+  if (!claimed) {
+    return { ok: false, reason: 'replayed' }
+  }
 
   return { ok: true, method: 'authenticator' }
 }

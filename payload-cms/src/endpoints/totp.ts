@@ -28,7 +28,12 @@ import {
   savePendingSecret,
   replaceRecoveryCodes,
 } from '@/utilities/totp/store'
-import { TOTP_CODE_INVALID_MESSAGE, TOTP_LOCKED_MESSAGE, TOTP_UNAVAILABLE_MESSAGE } from '@/utilities/totp/messages'
+import {
+  TOTP_CODE_INVALID_MESSAGE,
+  TOTP_CODE_REPLAYED_MESSAGE,
+  TOTP_LOCKED_MESSAGE,
+  TOTP_UNAVAILABLE_MESSAGE,
+} from '@/utilities/totp/messages'
 import { verifyTotpCode } from '@/utilities/totp/totp'
 import { verifyUserCode } from '@/utilities/totp/verify'
 
@@ -168,6 +173,9 @@ const verifyManagementCode = async (
   }
   if (result.reason === 'invalid') {
     return fail(TOTP_CODE_INVALID_MESSAGE, 422)
+  }
+  if (result.reason === 'replayed') {
+    return fail(TOTP_CODE_REPLAYED_MESSAGE, 422)
   }
   return fail(TOTP_UNAVAILABLE_MESSAGE, 503)
 }

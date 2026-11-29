@@ -122,6 +122,14 @@ export const totpLoginGate = async ({
       throw unauthorized(TOTP_UNAVAILABLE_MESSAGE)
     }
 
+    if (result.reason === 'replayed') {
+      // Another request consumed this step between our read and our claim. The
+      // code is spent; answer like an invalid code so the form asks for the
+      // next one, and leave the failure counter alone (see verify.ts).
+      payload.logger.warn(`[totp] replayed authenticator code for user ${String(user.id)}`)
+      throw unauthorized(TOTP_CODE_INVALID_MESSAGE)
+    }
+
     payload.logger.warn(`[totp] wrong authenticator code for user ${String(user.id)}`)
     throw unauthorized(TOTP_CODE_INVALID_MESSAGE)
   }

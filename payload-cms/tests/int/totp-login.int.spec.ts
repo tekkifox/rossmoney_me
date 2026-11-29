@@ -23,6 +23,7 @@ import {
   savePendingSecret,
 } from '@/utilities/totp/store'
 import { generateRecoveryCodes, generateTotpSecret } from '@/utilities/totp/totp'
+import { verifyUserCode } from '@/utilities/totp/verify'
 
 const EMAIL = 'second-factor-login@example.com'
 const PASSWORD = 'second-factor-login-password'
@@ -166,6 +167,33 @@ describe('login with a second factor', () => {
 
     await expect(login(EMAIL, PASSWORD, code)).resolves.toBeTruthy()
     await expect(login(EMAIL, PASSWORD, code)).rejects.toThrow(TOTP_CODE_INVALID_MESSAGE)
+  })
+
+  it('lets only one of two concurrent verifications claim the same code', async () => {
+    await resetCredentialState()
+    const credential = await findCredential(payload, userId)
+    expect(credential).not.toBeNull()
+
+    const step = currentStep()
+    const code = codeForStep(secret, step)
+    const now = step * PERIOD_MS
+
+    // Both calls receive the same snapshot (lastUsedStep is null), which is
+    // exactly what two requests that read the credential before either writes
+    // would see. Only the conditional claim may let one of them through.
+    const [first, second] = await Promise.all([
+      verifyUserCode({ payload, credential: credential!, code, now }),
+      verifyUserCode({ payload, credential: credential!, code, now }),
+    ])
+
+    const results = [first, second]
+    expect(results.filter((result) => result.ok)).toHaveLength(1)
+    expect(results.find((result) => !result.ok)).toEqual({ ok: false, reason: 'replayed' })
+
+    const after = await findCredential(payload, userId)
+    expect(after?.lastUsedStep).toBe(step)
+    // The loser is refused by the claim, not by the failed-attempt counter.
+    expect(after?.failedAttempts ?? 0).toBe(0)
   })
 
   it('counts a wrong code like a failed login', async () => {

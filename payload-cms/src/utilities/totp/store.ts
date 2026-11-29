@@ -135,6 +135,24 @@ export const confirmCredential = async ({
 }
 
 /** A successful login consumes the acccepted step so the code cannot be replayed. */
+/**
+ * Claims an accepted TOTP step, atomically.
+ *
+ * The read in `verifyUserCode` happened before this write, so an unconditional
+ * `lastUsedStep = step` would let two logins that present the same code at the
+ * same time both verify and both proceed. The update therefore only matches
+ * while the stored step is absent, null, or older than the one being consumed;
+ * MongoDB serialises the two writes and the loser's condition no longer holds.
+ *
+ * The Mongo adapter's `updateOne` uses `findOneAndUpdate` and **returns `null`
+ * when the `where` matches nothing** (see
+ * `@payloadcms/db-mongodb/dist/updateOne.js`), so a null result is a failed
+ * claim. The returned document is also checked, so a future adapter that
+ * returns the previous document instead of the new one cannot report a claim
+ * that did not happen.
+ *
+ * Returns `true` only for the caller that actually consumed the step.
+ */
 export const consumeCredentialStep = async ({
   payload,
   credentialId,
@@ -143,10 +161,25 @@ export const consumeCredentialStep = async ({
   payload: Payload
   credentialId: number | string
   step: number
-}): Promise<void> => {
-  await payload.db.updateOne({
+}): Promise<boolean> => {
+  const updated = await payload.db.updateOne({
     collection: 'totp-credentials',
-    where: { id: { equals: credentialId } },
+    where: {
+      and: [
+        { id: { equals: credentialId } },
+        {
+          or: [
+            // A credential created but never used: the field is missing.
+            { lastUsedStep: { exists: false } },
+            // `confirmCredential` explicitly writes null, which MongoDB's
+            // `$lt` does not match because null and numbers are different BSON
+            // types. (An `equals: null` query also matches a missing field.)
+            { lastUsedStep: { equals: null } },
+            { lastUsedStep: { less_than: step } },
+          ],
+        },
+      ],
+    },
     data: {
       failedAttempts: 0,
       lastFailedAt: null,
@@ -154,6 +187,9 @@ export const consumeCredentialStep = async ({
       lockedUntil: null,
     },
   })
+
+  const claimedStep = (updated as unknown as CredentialDoc | null)?.lastUsedStep
+  return typeof claimedStep === 'number' && claimedStep >= step
 }
 
 export const totpLockSettings = (payload: Payload): { maxAttempts: number; lockTimeMs: number } => {
