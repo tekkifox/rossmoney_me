@@ -1,6 +1,12 @@
 #!/usr/bin/env node
 /**
- * Break-glass for a lost authenticator: clear one user's second factor.
+ * Development-only break-glass command for a lost authenticator.
+ *
+ * The production container does not run this file: it imports the Payload
+ * config, which imports `next`, and the standalone image prunes `next`, so tsx
+ * fails with `ERR_MODULE_NOT_FOUND: .../next/cache`. Use the plain-Node
+ * `scripts/clear-totp.mjs` (`clear:totp`) there; this tsx variant stays useful
+ * in a development checkout because it goes through Payload's local API.
  *
  * Removes the encrypted secret, the replay/attempt counters and every recovery
  * code, and clears Payload's password lockout for that account so the operator
@@ -8,9 +14,9 @@
  * never prints the secret or a code.
  *
  * Usage (from the repository root):
- *   pnpm --filter payload-cms run clear:totp -- --email admin@example.com
- *   pnpm --filter payload-cms run clear:totp -- --email admin@example.com --apply
- *   pnpm --filter payload-cms run clear:totp -- --id 665f... --apply
+ *   pnpm --filter payload-cms run clear:totp:payload -- --email admin@example.com
+ *   pnpm --filter payload-cms run clear:totp:payload -- --email admin@example.com --apply
+ *   pnpm --filter payload-cms run clear:totp:payload -- --id 665f... --apply
  *
  * The default is a dry run. `--apply` deletes. Set the same database variables
  * the CMS uses (`MONGODB_URI`/`DATABASE_URL`, `PAYLOAD_SECRET`, and
@@ -31,7 +37,7 @@ import {
 type Options = { apply: boolean; email?: string; id?: string }
 
 function printUsage() {
-  console.log(`Usage: pnpm --filter payload-cms run clear:totp -- (--email <address> | --id <id>) [--apply]
+  console.log(`Usage: pnpm --filter payload-cms run clear:totp:payload -- (--email <address> | --id <id>) [--apply]
 
   --email <address>  The user to clear, by email address.
   --id <id>          The user to clear, by document id.

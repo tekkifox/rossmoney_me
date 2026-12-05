@@ -216,13 +216,20 @@ helpers fill. The enrolment screen is `/admin/totp`.
   backup code alone.
 - `TOTP_REQUIRED=1` refuses users without an enrolment. Off by default.
 - Break-glass: `TOTP_BREAK_GLASS=1` skips the factor at login and logs each
-  skip. Clear one user with
-  `pnpm --filter payload-cms run clear:totp -- --email <address> --apply`
-  (dry run without `--apply`).
+  skip. Clear one user with the plain-Node script, which runs in the production
+  image:
+  `podman exec rossmoney-cms node /app/payload-cms/scripts/clear-totp.mjs --email <address> --apply`
+  (dry run without `--apply`; local equivalent
+  `pnpm --filter payload-cms run clear:totp -- --email <address> --apply`).
+  `clear:totp:payload` (tsx) loads the Payload config and needs `next`, so it
+  fails in the image with `ERR_MODULE_NOT_FOUND: .../next/cache`; keep it for
+  development only.
 - Tests: `tests/int/totp-core.int.spec.ts` (window, replay, hashing,
   encryption), `tests/int/totp-login.int.spec.ts` (login with/without a factor,
-  recovery codes, lockout, break-glass, `TOTP_REQUIRED`), and
-  `tests/e2e/totp.e2e.spec.ts` (enrol then log in).
+  recovery codes, lockout, break-glass, `TOTP_REQUIRED`),
+  `tests/int/totp-clear-standalone.int.spec.ts` (the plain-Node clear command
+  and its independence from Payload/next), and `tests/e2e/totp.e2e.spec.ts`
+  (enrol then log in).
 
 ## Public repository: no real hosts or secrets in documentation
 

@@ -1,9 +1,10 @@
 // @vitest-environment node
 //
-// The documented break-glass command, run as the operator would run it: a real
-// child process against the throwaway database, first as a dry run and then
-// with `--apply`. It also proves the command removes the recovery codes, not
-// just the secret.
+// The development (tsx) break-glass command, run as a developer would run it:
+// a real child process against the throwaway database, first as a dry run and
+// then with `--apply`. It also proves the command removes the recovery codes,
+// not just the secret. The production-safe plain-Node command is covered by
+// `totp-clear-standalone.int.spec.ts`.
 import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -41,7 +42,7 @@ const runCommand = async (args: string[]) => {
   })
 }
 
-describe('clear:totp command', () => {
+describe('clear:totp:payload command (development)', () => {
   beforeAll(async () => {
     previousPayloadSecret = process.env.PAYLOAD_SECRET
     process.env.PAYLOAD_SECRET ??= 'totp-clear-command-test-secret'

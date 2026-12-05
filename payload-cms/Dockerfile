@@ -69,6 +69,12 @@ RUN adduser --system --uid 1001 nextjs
 # Remove this line if you do not have this folder
 COPY --from=builder /app/payload-cms/public ./payload-cms/public
 
+# The break-glass recovery command is plain Node so it runs here: the tsx
+# variant loads the Payload config and needs `next`, which the standalone
+# output prunes. Copy it explicitly instead of depending on what the tracer
+# happened to include.
+COPY --from=builder --chown=nextjs:nodejs /app/payload-cms/scripts/clear-totp.mjs ./payload-cms/scripts/clear-totp.mjs
+
 # Set the correct permission for prerender cache
 RUN mkdir -p payload-cms/.next
 RUN chown nextjs:nodejs payload-cms/.next
