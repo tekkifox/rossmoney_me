@@ -3,10 +3,16 @@
 
 export const URI_VARIABLES = ['MONGODB_URI', 'DATABASE_URL', 'DEV_MONGO_URI']
 
+/**
+ * @param {Record<string, string | undefined>} [env]
+ */
 export function hasMongoUri(env = process.env) {
   return URI_VARIABLES.some((name) => Boolean(env[name]?.trim()))
 }
 
+/**
+ * @param {Record<string, string | undefined>} [env]
+ */
 export function integrationTestSkipMessage(env = process.env) {
   if (hasMongoUri(env)) {
     return null
