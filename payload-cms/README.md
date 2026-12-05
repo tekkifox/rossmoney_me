@@ -279,7 +279,7 @@ To spin up this example locally, follow the [Quick Start](#quick-start). Then [S
 
 ### Tests
 
-`pnpm test:int` needs a MongoDB server: set `MONGODB_URI` (or `DATABASE_URL`/`DEV_MONGO_URI`). The run uses a throwaway database on that server and drops it at the end, so the database named in the URI is never read or written.
+`pnpm test:int` needs a MongoDB server: set `MONGODB_URI` (or `DATABASE_URL`/`DEV_MONGO_URI`). The run uses a throwaway database on that server and drops it at the end, so the database named in the URI is never read or written. Locally and in the browser-smoke job (which starts its own `mongo:9` container) a URI is present, so the suite runs; Vercel's CI task runs the `ci`-tagged Turborepo tasks (`lint` and `test:int`) but supplies no database, and with no URI configured the entry point prints one `[test:int] SKIPPING the integration suite` line naming `MONGODB_URI` and exits 0 — a missing environment is a loud skip, not a red check, so a green `test:int` in that task means "not run", never "passed". `tests/int/test-int-skip.int.spec.ts` pins that behaviour so the skip cannot be deleted silently.
 
 #### Live ArchView check
 
