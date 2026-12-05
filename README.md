@@ -325,6 +325,22 @@ Dangling image cleanup is handled by watchtower on the host, with
 `WATCHTOWER_CLEANUP=true` on a weekly schedule. Nothing in this repository prunes
 Docker images, and no worker or service unit needs installing for it.
 
+### Clearing an admin's second factor
+
+If an admin loses their authenticator and their recovery codes, clear the factor
+inside the running production container. The script is plain Node and uses the
+database URI the container already has, so it does not need the missing `next`
+dependency that the tsx variant requires:
+
+```bash
+podman exec rossmoney-cms node /app/payload-cms/scripts/clear-totp.mjs --email admin@example.com
+podman exec rossmoney-cms node /app/payload-cms/scripts/clear-totp.mjs --email admin@example.com --apply
+```
+
+The first command is a dry run; `--apply` deletes the credential and every
+recovery code and clears Payload's password lockout, after which the admin signs
+in with the password and re-enrols at `/admin/totp`. No restart is needed.
+
 ## Notes
 
 The CMS (Payload Next app) now serves the frontend and pages directly. The telemetry/architecture API is a separate Go service deployed at `https://archview.example.com` behind OAuth login; the CMS reads it server-side with an access token from its own client credentials.

@@ -154,17 +154,27 @@ sheet, or to bootstrap the first admin when `TOTP_REQUIRED` is on.
    are untouched; unset the variable and restart to restore the factor. Only the
    exact value `1` enables it.
 
-2. **Clear one user's factor.** With the same database environment variables the
-   CMS uses:
+2. **Clear one user's factor.** `scripts/clear-totp.mjs` is plain Node and
+   talks to MongoDB directly, so it works in the production image. Run it
+   inside the container, which already carries the same database environment
+   variables as the CMS:
 
    ```bash
    # dry run: shows the enrolment and any password lock
-   pnpm --filter payload-cms run clear:totp -- --email admin@example.com
+   podman exec rossmoney-cms node /app/payload-cms/scripts/clear-totp.mjs --email admin@example.com
    # delete it, and clear Payload's password lockout for that account
-   pnpm --filter payload-cms run clear:totp -- --email admin@example.com --apply
+   podman exec rossmoney-cms node /app/payload-cms/scripts/clear-totp.mjs --email admin@example.com --apply
    # or select by document id
-   pnpm --filter payload-cms run clear:totp -- --id 665f00000000000000000000 --apply
+   podman exec rossmoney-cms node /app/payload-cms/scripts/clear-totp.mjs --id 665f00000000000000000000 --apply
    ```
+
+   From a development checkout the same script is
+   `pnpm --filter payload-cms run clear:totp -- --email admin@example.com`.
+   `clear:totp:payload` runs the older `scripts/clear-totp.ts`, which loads the
+   Payload config through tsx and therefore needs `next`. It is useful while
+   developing the hooks, but it **cannot run in the production image**: the
+   Next.js standalone output prunes `next`, so it fails with
+   `ERR_MODULE_NOT_FOUND: .../next/cache`. Use the `.mjs` command there.
 
    The command removes the encrypted secret, the replay and failure counters,
    and every recovery code. It is a dry run unless `--apply` is passed and is
