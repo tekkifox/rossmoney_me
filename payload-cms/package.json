@@ -92,7 +92,7 @@
     "@vitejs/plugin-react": "6.3.1",
     "autoprefixer": "^10.7.1",
     "jsdom": "31.0.1",
-    "oxlint": "1.95.0",
+    "oxlint": "1.96.0",
     "postcss": "^8.5.34",
     "prettier": "^3.10.2",
     "tailwindcss": "^4.3.5",
