@@ -74,17 +74,17 @@ jobs:
           cache-to: type=gha,mode=max,scope=payload-main-arm64
 
   # Stacks are files on the fleet's hosts, applied by Ansible. The deploy job
-  # asks the deploy gateway over the tailnet to pull and recreate the named
-  # stacks on the named host. The image it pulls is the `latest` tag this
-  # workflow just published to ghcr.io.
+  # asks the deploy seat over the tailnet to pull and recreate the named stacks
+  # on the named host (via the seat's deploy-hop forced command). The image it
+  # pulls is the `latest` tag this workflow just published to ghcr.io.
   #
   # It runs on a GitHub-hosted runner, joins the tailnet with a reusable
-  # ephemeral auth key, and authenticates to the gateway with its own key and
-  # pinned host key.
+  # ephemeral auth key, and authenticates to the deploy seat with its own key
+  # and pinned host key.
   #
-  # The gateway validates the host and stack and supplies the deploy source
-  # credential when it forwards the request. This repository holds only the
-  # gateway key; it names the gateway and the stack, never the seat.
+  # The seat validates the host and stack and supplies the deploy source
+  # credential. This repository holds only the seat key; it names the seat and
+  # the stack.
   deploy:
     name: Deploy the CMS
     needs: build
@@ -98,25 +98,26 @@ jobs:
           authkey: ${{ secrets.TS_AUTHKEY }}
           hostname: gh-rossmoney-me-${{ github.run_id }}-${{ github.run_attempt }}
 
-      - name: Install the gateway key and its pinned host key
+      - name: Install the deploy-seat key and its pinned host key
         env:
-          GATEWAY_KEY: ${{ secrets.DEPLOY_GATEWAY_SSH_KEY }}
-          GATEWAY_HOST_KEY: ${{ secrets.DEPLOY_GATEWAY_KNOWN_HOSTS }}
+          SEAT_KEY: ${{ secrets.DEPLOY_SEAT_SSH_KEY }}
+          SEAT_HOST_KEY: ${{ secrets.DEPLOY_SEAT_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           install -d -m 0700 "$HOME/.ssh"
-          printf '%s\n' "$GATEWAY_KEY" > "$HOME/.ssh/gateway"
-          chmod 0600 "$HOME/.ssh/gateway"
-          printf '%s\n' "$GATEWAY_HOST_KEY" > "$HOME/.ssh/gateway_known_hosts"
-          chmod 0600 "$HOME/.ssh/gateway_known_hosts"
+          printf '%s\n' "$SEAT_KEY" > "$HOME/.ssh/seat"
+          chmod 0600 "$HOME/.ssh/seat"
+          printf '%s\n' "$SEAT_HOST_KEY" > "$HOME/.ssh/seat_known_hosts"
+          chmod 0600 "$HOME/.ssh/seat_known_hosts"
 
-      - name: Ask the deploy gateway to deploy
+      - name: Ask the deploy seat to deploy
         run: |
           set -euo pipefail
-          ssh -T -i "$HOME/.ssh/gateway" \
+          ssh -T -i "$HOME/.ssh/seat" \
             -o IdentitiesOnly=yes -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$HOME/.ssh/gateway_known_hosts" \
+            -o UserKnownHostsFile="$HOME/.ssh/seat_known_hosts" \
             -o ConnectTimeout=30 \
-            deploy-hop@deploy-gateway.tail81cbd2.ts.net \
+            -p 32 \
+            deploy-hop@deploy-seat.tail81cbd2.ts.net \
             "deploy rossmoney rossmoney-cms"
