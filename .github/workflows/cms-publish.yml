@@ -82,18 +82,18 @@ jobs:
   #
   # The pin step reads repository secret IAC_TOKEN (a GitLab token for project
   # 89411107, the infrastructure-as-code repository). When the compose file
-  # already pins the built digest it does nothing and the old deploy path runs.
-  # Otherwise it commits the new digest on a branch, opens a merge request to
-  # main, waits for that merge request's pipeline, merges it, and triggers the
-  # IaC stacks-only converge for host rossmoney. That converge deploys the new
-  # image; the tailnet/deploy-seat steps below are skipped for the run.
+  # already pins the built digest it does nothing. Otherwise it commits the new
+  # digest on a branch, opens a merge request to main, waits for that merge
+  # request's pipeline, and merges it.
   #
-  # When the pin is already current, the deploy job joins the tailnet with a
-  # reusable ephemeral auth key and asks the deploy seat over the tailnet to
-  # pull and recreate the named stacks on the named host (via the seat's
-  # deploy-hop forced command). The seat validates the host and stack and
-  # supplies the deploy source credential. This repository holds only the seat
-  # key; it names the seat and the stack.
+  # In both cases the deploy job then joins the tailnet with a reusable
+  # ephemeral auth key and asks the deploy seat over the tailnet to pull and
+  # recreate the named stack on the named host (via the seat's deploy-hop
+  # forced command). The IaC deploy playbook syncs the stack's compose file from
+  # updated main before pull/up, so the single-stack deploy picks up the new
+  # digest. The seat validates the host and stack and supplies the deploy
+  # source credential. This repository holds only the seat key; it names the
+  # seat and the stack.
   deploy:
     name: Deploy the CMS
     needs: build
@@ -101,7 +101,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - name: Pin the rossmoney-cms image digest and converge the stack
+      - name: Pin the rossmoney-cms image digest
         id: pin
         env:
           DIGEST: ${{ needs.build.outputs.digest }}
@@ -143,12 +143,6 @@ jobs:
           server_url = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
           repository = os.environ.get("GITHUB_REPOSITORY", "tekkifox/rossmoney_me")
           run_url = f"{server_url}/{repository}/actions/runs/{run_id}"
-          output_path = os.environ.get("GITHUB_OUTPUT", "")
-
-          def write_output(key, value):
-              if output_path:
-                  with open(output_path, "a", encoding="utf-8") as handle:
-                      handle.write(f"{key}={value}\n")
 
           def api(method, path, body=None, raw=False):
               headers = {"PRIVATE-TOKEN": token}
@@ -213,7 +207,6 @@ jobs:
 
           if current_digest == digest:
               print(f"Pin is current: {IMAGE_REPO}@{digest}")
-              write_output("changed", "false")
               raise SystemExit(0)
 
           updated_line = (
@@ -224,7 +217,6 @@ jobs:
           updated_lines = list(lines)
           updated_lines[image_index] = updated_line
           updated_compose = "".join(updated_lines)
-          write_output("changed", "true")
 
           digest_hex = digest.split(":", 1)[1]
           short_digest = digest_hex[:12]
@@ -325,84 +317,15 @@ jobs:
                   f"Merge request did not merge (state={merged.get('state')!r}): {mr_url}"
               )
           print(f"Merged merge request: {mr_url}")
-
-          pipeline = api(
-              "POST",
-              "/pipeline",
-              {
-                  "ref": "main",
-                  "inputs": {
-                      "pipeline_kind": "stacks-only",
-                      "converge_host": "rossmoney",
-                  },
-              },
-          )
-          pipeline_id = pipeline.get("id")
-          pipeline_url = pipeline.get("web_url", pipeline_url)
-          if not pipeline_id:
-              fail("Converge pipeline response did not include an id")
-          print(f"Triggered converge pipeline: {pipeline_url}")
-
-          deadline = time.monotonic() + PIPELINE_TIMEOUT
-          converge_job = None
-          while True:
-              jobs = api(
-                  "GET", f"/pipelines/{pipeline_id}/jobs?per_page=100"
-              )
-              if isinstance(jobs, list):
-                  for job in jobs:
-                      if job.get("name") == "stacks_only_rossmoney":
-                          converge_job = job
-                          break
-              if converge_job:
-                  break
-              if time.monotonic() >= deadline:
-                  fail(
-                      "Timed out waiting for stacks_only_rossmoney in "
-                      f"pipeline {pipeline_url}"
-                  )
-              time.sleep(POLL_SECONDS)
-
-          job_id = converge_job["id"]
-          job_url = converge_job.get("web_url")
-          if converge_job.get("status") == "manual":
-              converge_job = api("POST", f"/jobs/{job_id}/play")
-              job_url = converge_job.get("web_url", job_url)
-              print(f"Played converge job: {job_url}")
-
-          deadline = time.monotonic() + PIPELINE_TIMEOUT
-          while True:
-              job_state = api("GET", f"/jobs/{job_id}")
-              status = job_state.get("status")
-              job_url = job_state.get("web_url", job_url)
-              if status == "success":
-                  print(f"Stacks-only converge succeeded: {job_url}")
-                  raise SystemExit(0)
-              if status in ("failed", "canceled", "skipped"):
-                  print(
-                      f"Stacks-only converge {status}: {job_url}",
-                      file=sys.stderr,
-                  )
-                  raise SystemExit(1)
-              if time.monotonic() >= deadline:
-                  print(
-                      f"Timed out waiting for stacks-only converge job {job_url} "
-                      f"(status={status})",
-                      file=sys.stderr,
-                  )
-                  raise SystemExit(1)
-              time.sleep(POLL_SECONDS)
           PY
 
       - name: Join the tailnet
-        if: steps.pin.outputs.changed != 'true'
         uses: tailscale/github-action@v4
         with:
           authkey: ${{ secrets.TS_AUTHKEY }}
           hostname: gh-rossmoney-me-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Install the deploy-seat key and its pinned host key
-        if: steps.pin.outputs.changed != 'true'
         env:
           SEAT_KEY: ${{ secrets.DEPLOY_SEAT_SSH_KEY }}
           SEAT_HOST_KEY: ${{ secrets.DEPLOY_SEAT_KNOWN_HOSTS }}
@@ -415,7 +338,6 @@ jobs:
           chmod 0600 "$HOME/.ssh/seat_known_hosts"
 
       - name: Ask the deploy seat to deploy
-        if: steps.pin.outputs.changed != 'true'
         run: |
           set -euo pipefail
           ssh -T -i "$HOME/.ssh/seat" \
