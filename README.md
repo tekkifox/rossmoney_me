@@ -155,7 +155,8 @@ docker compose -f docker-compose.deploy.yml config
 Note: `docker-compose.deploy.yml` mirrors the deployed stack and is kept here for review
 and `docker compose config` validation. The stack the host actually runs is declared in
 the fleet's `infrastructure-as-code` repository and applied by Ansible, not from this
-repository; `cms-publish.yml` only asks the fleet to pull and recreate it. The older
+repository; `cms-publish.yml` bumps the image digest pin there through a merge request,
+then asks the fleet to pull and recreate the stack. The older
 `docker-compose.portainer.yml` is stale (it still defines a `mongo` service,
 `ports: 8082:8082` and a `mongo-data` volume) and must not be used for deployment.
 
@@ -298,28 +299,45 @@ deployment is a Vercel preview of the same app, not a container, so the `dev` an
 tags it used to push had no consumer. The workflow that built them and the Compose file that
 named the `dev` tag have both been removed.
 
-Publishing the production image does not deploy it by talking to Portainer. `cms-publish.yml`
-ends by joining the tailnet and asking the deploy gateway, over SSH, to deploy the
-`rossmoney-cms` stack on the `rossmoney` host. The gateway accepts only hosts and stacks in its
-own allowlist, refuses a stack the host does not declare, and supplies the deploy source
-credential when it forwards the request. This repository holds only the gateway key, and the
-job names the gateway and the stack, never the seat. A stack has to exist in the fleet
-inventory before this job can deploy it.
+Publishing the production image does not deploy it by talking to Portainer. The
+`deploy` job in `cms-publish.yml` first reads the compose file
+`ansible/files/stacks/rossmoney/rossmoney-cms/compose.yaml` from the fleet's
+`infrastructure-as-code` GitLab project (project `89411107`) at `main`. The image is
+digest-pinned there, so a fresh build cannot deploy until that pin changes.
 
-The job does not call the fleet's reusable deploy workflow: that workflow lives in a private
-repository, and GitHub refuses to load a workflow in a public repository that calls a
-reusable workflow in a private one, so the call would fail before any job ran. The steps
-here are a small copy of it — one SSH command — and the gateway does the validation.
+If the compose file already pins the digest the build produced, the pin step does nothing.
+If the pin is behind, the pin step creates a branch in the IaC repository, commits the
+updated compose file (keeping the readable `:latest` tag beside the new digest), and opens
+a merge request to `main`. It waits for that merge request's pipeline (up to about fifteen
+minutes), merges it, and exits. If the merge request pipeline fails, the job fails and
+prints the GitLab pipeline and merge request URLs.
 
-The job needs three repository secrets:
+Whether or not the pin changed, the job then joins the tailnet and asks the deploy seat,
+over SSH (the deploy-hop forced command), to deploy the `rossmoney-cms` stack on the
+`rossmoney` host. The IaC deploy playbook syncs the stack's plain compose file from
+updated `main` before pull/up, so the single-stack deploy picks up the new digest. The
+seat accepts only hosts and stacks in its own allowlist, refuses a stack the host does not
+declare, and supplies the deploy source credential when it forwards the request. This
+repository holds only the seat key, and the job names the seat and the stack. A stack has
+to exist in the fleet inventory before this job can deploy it.
 
+The deploy job needs four repository secrets:
+
+- `IAC_TOKEN` — a GitLab token with write access to project `89411107` (the
+  `infrastructure-as-code` repository), used to open and merge the pin merge request;
 - `TS_AUTHKEY` — a reusable ephemeral tailnet auth key for the runner;
-- `DEPLOY_GATEWAY_SSH_KEY` — the private half of the CI key the gateway accepts;
-- `DEPLOY_GATEWAY_KNOWN_HOSTS` — the gateway's pinned host keys.
+- `DEPLOY_SEAT_SSH_KEY` — the private half of the CI key the deploy seat accepts;
+- `DEPLOY_SEAT_KNOWN_HOSTS` — the deploy seat's pinned host keys.
 
 Until these secrets exist in this repository the deploy step fails; the image build and its
 publish to ghcr.io still succeed. The job only runs on `main`, so the first push to `main`
-after the secrets are added is the real proof that the deploy works.
+after the secrets are added is the real proof that the deploy works. The deploy job does
+not call the fleet's reusable deploy workflow: that workflow lives in a private
+repository, and GitHub refuses to load a workflow in a public repository that calls a
+reusable workflow in a private one, so the call would fail before any job ran. The SSH
+step is a small copy of it — one command — and the seat does the validation. The pin bump
+is handled directly through the GitLab API so the merge request stays visible in the IaC
+repository.
 
 Dangling image cleanup is handled by watchtower on the host, with
 `WATCHTOWER_CLEANUP=true` on a weekly schedule. Nothing in this repository prunes

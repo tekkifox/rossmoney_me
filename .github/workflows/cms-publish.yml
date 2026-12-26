@@ -35,6 +35,8 @@ jobs:
   build:
     name: Build linux/arm64
     runs-on: ubuntu-24.04-arm
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -73,18 +75,25 @@ jobs:
           cache-from: type=gha,scope=payload-main-arm64
           cache-to: type=gha,mode=max,scope=payload-main-arm64
 
-  # Stacks are files on the fleet's hosts, applied by Ansible. The deploy job
-  # asks the deploy seat over the tailnet to pull and recreate the named stacks
-  # on the named host (via the seat's deploy-hop forced command). The image it
-  # pulls is the `latest` tag this workflow just published to ghcr.io.
+  # Stacks are files on the fleet's hosts, applied by Ansible. The production
+  # stack pins the CMS image by digest in the fleet's infrastructure-as-code
+  # repository, so the deploy job first bumps that pin when it lags behind the
+  # image this workflow just built.
   #
-  # It runs on a GitHub-hosted runner, joins the tailnet with a reusable
-  # ephemeral auth key, and authenticates to the deploy seat with its own key
-  # and pinned host key.
+  # The pin step reads repository secret IAC_TOKEN (a GitLab token for project
+  # 89411107, the infrastructure-as-code repository). When the compose file
+  # already pins the built digest it does nothing. Otherwise it commits the new
+  # digest on a branch, opens a merge request to main, waits for that merge
+  # request's pipeline, and merges it.
   #
-  # The seat validates the host and stack and supplies the deploy source
-  # credential. This repository holds only the seat key; it names the seat and
-  # the stack.
+  # In both cases the deploy job then joins the tailnet with a reusable
+  # ephemeral auth key and asks the deploy seat over the tailnet to pull and
+  # recreate the named stack on the named host (via the seat's deploy-hop
+  # forced command). The IaC deploy playbook syncs the stack's compose file from
+  # updated main before pull/up, so the single-stack deploy picks up the new
+  # digest. The seat validates the host and stack and supplies the deploy
+  # source credential. This repository holds only the seat key; it names the
+  # seat and the stack.
   deploy:
     name: Deploy the CMS
     needs: build
@@ -92,6 +101,224 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
+      - name: Pin the rossmoney-cms image digest
+        id: pin
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+          IAC_TOKEN: ${{ secrets.IAC_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          API = "https://gitlab.com/api/v4/projects/89411107"
+          REPO_PATH = "ansible/files/stacks/rossmoney/rossmoney-cms/compose.yaml"
+          IMAGE_REPO = "ghcr.io/tekkifox/rossmoney_me-cms"
+          DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+          GITLAB_WEB = "https://gitlab.com"
+          POLL_SECONDS = 10
+          PIPELINE_TIMEOUT = 15 * 60
+          NO_PIPELINE_GRACE = 60
+
+          def fail(message):
+              print(message, file=sys.stderr)
+              raise SystemExit(1)
+
+          token = os.environ.get("IAC_TOKEN", "")
+          if not token:
+              fail("IAC_TOKEN is not set")
+
+          digest = os.environ.get("DIGEST", "").strip()
+          if not DIGEST_RE.fullmatch(digest):
+              fail(f"Build digest is malformed: {digest!r}")
+
+          run_id = os.environ.get("GITHUB_RUN_ID", "")
+          server_url = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+          repository = os.environ.get("GITHUB_REPOSITORY", "tekkifox/rossmoney_me")
+          run_url = f"{server_url}/{repository}/actions/runs/{run_id}"
+
+          def api(method, path, body=None, raw=False):
+              headers = {"PRIVATE-TOKEN": token}
+              data = None
+              if body is not None:
+                  data = json.dumps(body).encode("utf-8")
+                  headers["Content-Type"] = "application/json"
+              request = urllib.request.Request(
+                  API + path, data=data, headers=headers, method=method
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=60) as response:
+                      payload = response.read()
+              except urllib.error.HTTPError as exc:
+                  detail = exc.read().decode("utf-8", "replace")
+                  fail(
+                      f"GitLab API {method} {path} failed: "
+                      f"HTTP {exc.code} {exc.reason}\n{detail}"
+                  )
+              except urllib.error.URLError as exc:
+                  fail(f"GitLab API {method} {path} failed: {exc.reason}")
+              if raw:
+                  return payload.decode("utf-8")
+              if not payload:
+                  return {}
+              return json.loads(payload.decode("utf-8"))
+
+          encoded_path = urllib.parse.quote(REPO_PATH, safe="")
+          compose = api(
+              "GET", f"/repository/files/{encoded_path}/raw?ref=main", raw=True
+          )
+          lines = compose.splitlines(keepends=True)
+          image_line_re = re.compile(
+              "^\\s*image\\s*:\\s*['\"]?"
+              + re.escape(IMAGE_REPO)
+              + "(?=$|[:@\\s'\"#])"
+          )
+          image_indexes = [
+              index for index, line in enumerate(lines) if image_line_re.match(line)
+          ]
+          if len(image_indexes) != 1:
+              fail(
+                  f"Expected exactly one image line for {IMAGE_REPO} in "
+                  f"{REPO_PATH}, found {len(image_indexes)}"
+              )
+
+          image_index = image_indexes[0]
+          image_line = lines[image_index]
+          digest_matches = list(
+              re.finditer(r"@(sha256:[0-9A-Za-z]*)", image_line)
+          )
+          if len(digest_matches) != 1:
+              fail(
+                  f"Expected exactly one pinned digest on the {IMAGE_REPO} "
+                  f"image line, found {len(digest_matches)}: {image_line.strip()!r}"
+              )
+
+          digest_match = digest_matches[0]
+          current_digest = digest_match.group(1)
+          if not DIGEST_RE.fullmatch(current_digest):
+              fail(f"Existing digest is malformed: {current_digest!r}")
+
+          if current_digest == digest:
+              print(f"Pin is current: {IMAGE_REPO}@{digest}")
+              raise SystemExit(0)
+
+          updated_line = (
+              image_line[: digest_match.start(1)]
+              + digest
+              + image_line[digest_match.end(1) :]
+          )
+          updated_lines = list(lines)
+          updated_lines[image_index] = updated_line
+          updated_compose = "".join(updated_lines)
+
+          digest_hex = digest.split(":", 1)[1]
+          short_digest = digest_hex[:12]
+          branch = f"pin/rossmoney-me-cms-{short_digest}-run{run_id}"
+
+          api("POST", "/repository/branches", {"branch": branch, "ref": "main"})
+          print(f"Created branch {branch}")
+
+          api(
+              "POST",
+              "/repository/commits",
+              {
+                  "branch": branch,
+                  "commit_message": (
+                      f"ci: pin rossmoney_me-cms to {short_digest}\n\n"
+                      f"GitHub Actions run: {run_url}\n"
+                      f"Digest: {digest}"
+                  ),
+                  "actions": [
+                      {
+                          "action": "update",
+                          "file_path": REPO_PATH,
+                          "content": updated_compose,
+                      }
+                  ],
+              },
+          )
+          print(f"Committed pin update to {branch}")
+
+          merge_request = api(
+              "POST",
+              "/merge_requests",
+              {
+                  "source_branch": branch,
+                  "target_branch": "main",
+                  "title": f"ci: pin rossmoney_me-cms to {short_digest}",
+                  "description": (
+                      f"Automated image digest pin from GitHub Actions run "
+                      f"{run_id} ({run_url}).\n\nDigest: `{digest}`"
+                  ),
+                  "remove_source_branch": True,
+              },
+          )
+          mr_iid = merge_request["iid"]
+          mr_url = merge_request.get(
+              "web_url", f"{GITLAB_WEB}/merge_requests/{mr_iid}"
+          )
+          print(f"Opened merge request: {mr_url}")
+
+          deadline = time.monotonic() + PIPELINE_TIMEOUT
+          no_pipeline_deadline = time.monotonic() + NO_PIPELINE_GRACE
+          pipeline_url = None
+          ready_to_merge = False
+          while True:
+              mr_state = api("GET", f"/merge_requests/{mr_iid}")
+              if mr_state.get("state") == "merged":
+                  ready_to_merge = True
+                  break
+              head_pipeline = mr_state.get("head_pipeline") or {}
+              pipeline_url = head_pipeline.get("web_url")
+              status = head_pipeline.get("status")
+              if status == "success" or status == "skipped":
+                  ready_to_merge = True
+                  break
+              if status in ("failed", "canceled"):
+                  print(
+                      f"Merge request pipeline {status}: {pipeline_url}",
+                      file=sys.stderr,
+                  )
+                  print(f"Merge request: {mr_url}", file=sys.stderr)
+                  raise SystemExit(1)
+              if not status and time.monotonic() >= no_pipeline_deadline:
+                  ready_to_merge = True
+                  break
+              if time.monotonic() >= deadline:
+                  print(
+                      f"Timed out waiting for the merge request pipeline: {mr_url}",
+                      file=sys.stderr,
+                  )
+                  if pipeline_url:
+                      print(f"Pipeline: {pipeline_url}", file=sys.stderr)
+                  raise SystemExit(1)
+              time.sleep(POLL_SECONDS)
+
+          if not ready_to_merge:
+              fail(f"Merge request did not become mergeable: {mr_url}")
+
+          merged = api(
+              "PUT",
+              f"/merge_requests/{mr_iid}/merge",
+              {
+                  "merge_when_pipeline_succeeds": False,
+                  "should_remove_source_branch": True,
+              },
+          )
+          if merged.get("state") not in (None, "merged"):
+              fail(
+                  f"Merge request did not merge (state={merged.get('state')!r}): {mr_url}"
+              )
+          print(f"Merged merge request: {mr_url}")
+          PY
+
       - name: Join the tailnet
         uses: tailscale/github-action@v4
         with:
