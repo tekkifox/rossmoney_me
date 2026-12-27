@@ -23,6 +23,8 @@ import { ErrorLogs } from './collections/ErrorLogs';
 import { ArchviewSources } from './collections/ArchviewSources';
 import { ArchviewSnapshots } from './collections/ArchviewSnapshots';
 import { HostSamples } from './collections/HostSamples';
+import { TotpCredentials } from './collections/TotpCredentials';
+import { TotpRecoveryCodes } from './collections/TotpRecoveryCodes';
 import { BotSettings } from './BotSettings/config';
 import { seedBotSettings } from './endpoints/seed/bot-settings';
 import { travelling as travellingPage } from './endpoints/seed/travelling-page';
@@ -94,6 +96,19 @@ export default buildConfig({
       // The `BeforeDashboard` component renders the 'welcome' block that you see after logging into your admin panel.
       // Feel free to delete this at any time. Simply remove the line below.
       beforeDashboard: ['@/components/BeforeDashboard'],
+      // Sidebar entry for the second-factor screen at `/admin/totp`.
+      afterNavLinks: ['@/components/admin/TotpNavLink#TotpNavLink'],
+      views: {
+        // Replaces Payload's login view so the authenticator code can travel in
+        // the same request as the password. See components/admin/TotpLoginView.
+        login: {
+          Component: '@/components/admin/TotpLoginView#TotpLoginView',
+        },
+        totp: {
+          Component: '@/components/admin/TotpSettingsView#TotpSettingsView',
+          path: '/totp',
+        },
+      },
     },
     importMap: {
       baseDir: path.resolve(dirname),
@@ -122,7 +137,7 @@ export default buildConfig({
       ],
     },
   },
-  collections: [Users, Pages, Projects, Experience, Media, ErrorLogs, ArchviewSources, ArchviewSnapshots, HostSamples],
+  collections: [Users, Pages, Projects, Experience, Media, ErrorLogs, ArchviewSources, ArchviewSnapshots, HostSamples, TotpCredentials, TotpRecoveryCodes],
   cors: [getServerSideURL()].filter(Boolean),
   csrf: [getServerSideURL()].filter(Boolean),      // Crucial for cookie auth
   email: emailAdapter,

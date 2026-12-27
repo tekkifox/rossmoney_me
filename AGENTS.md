@@ -29,6 +29,11 @@ pnpm --filter payload-cms run lint:tokens
 - The build uses Payload's no-op database adapter during the production build,
   so it does not need a live MongoDB.
 - No new dependencies are needed for the token guard; it is plain Node.
+- `node payload-cms/scripts/check-dockerfile-patches.mjs` compares
+  `patchedDependencies` in `pnpm-workspace.yaml` with `payload-cms/Dockerfile`.
+  Run it after touching either file: pnpm applies patches during install, so a
+  patch the image's deps stage does not copy fails the build with
+  `ERR_PNPM_PATCH_NOT_FOUND`. The lint workflow runs it too.
 
 ## Browser smoke and PR screenshots
 
@@ -188,6 +193,43 @@ authenticated live fetch.
 The admin host-usage view opens on the first source that has samples in the
 selected range (one grouped query), falling back to the first source only when
 none has samples. An explicit `?host=` that still exists is always honoured.
+
+## Admin two-factor authentication
+
+TOTP is optional per user and enforced in `users.hooks.beforeLogin`
+(`src/utilities/totp/loginGate.ts`): an enrolled user must send a current code
+with the password, so no token exists before the second factor is checked. The
+stock login view cannot carry an extra field, so
+`admin.components.views.login` is replaced by `components/admin/TotpLoginView`;
+keep the `field-email`/`field-password` ids, they are what the Playwright
+helpers fill. The enrolment screen is `/admin/totp`.
+
+- Collections `totp-credentials` and `totp-recovery-codes` are closed to REST,
+  GraphQL and the admin UI; only server code and the CLI touch them. The secret
+  is AES-256-GCM encrypted (`TOTP_ENCRYPTION_KEY`, else `PAYLOAD_SECRET`);
+  recovery codes are stored as salted hashes and used once.
+- Recovery codes are accepted **at login only**. Regenerating them or disabling
+  the factor requires a current authenticator code; a recovery code is refused
+  before verification (so the refusal does not spend it). A user who lost the
+  authenticator signs in with a recovery code, then the operator uses
+  `TOTP_BREAK_GLASS=1` or `clear:totp` — the factor is never removable with a
+  backup code alone.
+- `TOTP_REQUIRED=1` refuses users without an enrolment. Off by default.
+- Break-glass: `TOTP_BREAK_GLASS=1` skips the factor at login and logs each
+  skip. Clear one user with the plain-Node script, which runs in the production
+  image:
+  `podman exec rossmoney-cms node /app/payload-cms/scripts/clear-totp.mjs --email <address> --apply`
+  (dry run without `--apply`; local equivalent
+  `pnpm --filter payload-cms run clear:totp -- --email <address> --apply`).
+  `clear:totp:payload` (tsx) loads the Payload config and needs `next`, so it
+  fails in the image with `ERR_MODULE_NOT_FOUND: .../next/cache`; keep it for
+  development only.
+- Tests: `tests/int/totp-core.int.spec.ts` (window, replay, hashing,
+  encryption), `tests/int/totp-login.int.spec.ts` (login with/without a factor,
+  recovery codes, lockout, break-glass, `TOTP_REQUIRED`),
+  `tests/int/totp-clear-standalone.int.spec.ts` (the plain-Node clear command
+  and its independence from Payload/next), and `tests/e2e/totp.e2e.spec.ts`
+  (enrol then log in).
 
 ## Public repository: no real hosts or secrets in documentation
 

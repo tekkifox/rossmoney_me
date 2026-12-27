@@ -4,7 +4,10 @@ on:
   pull_request:
     paths:
       - 'payload-cms/**'
+      - 'docker-compose.yml'
+      - 'docker-compose.portainer.yml'
       - 'package.json'
+      - 'patches/**'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - 'turbo.json'
@@ -15,7 +18,10 @@ on:
       - dev
     paths:
       - 'payload-cms/**'
+      - 'docker-compose.yml'
+      - 'docker-compose.portainer.yml'
       - 'package.json'
+      - 'patches/**'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - 'turbo.json'
@@ -43,12 +49,24 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "26.13.1"
+          node-version: "26.14.0"
 
       # Node 26 no longer bundles corepack; install it explicitly, pinned.
       # The pnpm version comes from `packageManager` in package.json.
       - name: Enable Corepack
         run: npm i -g corepack@0.36.0 && corepack enable
+
+      # Plain Node, no install: catches a pnpm patch that the image's deps
+      # stage would not carry. See payload-cms/Dockerfile.
+      - name: Check the image copies pnpm patches
+        run: node payload-cms/scripts/check-dockerfile-patches.mjs
+
+      # Plain Node, no install: rejects a mutable base image in the Dockerfile
+      # or the mongo service in either production compose file.
+      - name: Check production image bases are digest-pinned
+        run: |
+          node payload-cms/scripts/check-image-pins.mjs --self-test
+          node payload-cms/scripts/check-image-pins.mjs
 
       # There is a root package.json now, so Corepack resolves pnpm's version
       # from `packageManager` at the repository root.

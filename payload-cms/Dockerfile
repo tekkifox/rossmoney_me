@@ -5,7 +5,7 @@
 # pnpm workspace settings live there now.
 #   docker build -f payload-cms/Dockerfile .
 
-FROM node:26.13.1-alpine AS base
+FROM node:26.14.0-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS base
 
 # Node 26 no longer bundles corepack, so install it from npm at a pinned version
 # before it is used. The pnpm version itself comes from `packageManager` in
@@ -19,11 +19,19 @@ RUN apk add --no-cache libc6-compat
 WORKDIR /app
 
 # Install the workspace dependencies from the root manifests. pnpm-workspace.yaml
-# carries the pnpm 12 supply-chain settings (minimumReleaseAge, allowBuilds);
-# .npmrc carries the pre/post-script setting the build relies on. The filter
-# installs payload-cms and its workspace dependencies only.
+# carries the pnpm 12 supply-chain settings (minimumReleaseAge, allowBuilds) and
+# the patchedDependencies list; .npmrc carries the pre/post-script setting the
+# build relies on. The filter installs payload-cms and its workspace
+# dependencies only.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY payload-cms/package.json payload-cms/package.json
+# pnpm resolves patchedDependencies relative to the workspace root and applies
+# them during install, so the patch files have to be in this layer. Copying only
+# the manifests makes the build fail with ERR_PNPM_PATCH_NOT_FOUND even though
+# the patch is in the repository. Keeping this copy separate from `COPY . .` in
+# the builder means a patch change busts the dependency layer while a source
+# change does not.
+COPY patches ./patches
 RUN corepack enable pnpm && pnpm install --frozen-lockfile --filter payload-cms...
 
 
@@ -60,6 +68,12 @@ RUN adduser --system --uid 1001 nextjs
 
 # Remove this line if you do not have this folder
 COPY --from=builder /app/payload-cms/public ./payload-cms/public
+
+# The break-glass recovery command is plain Node so it runs here: the tsx
+# variant loads the Payload config and needs `next`, which the standalone
+# output prunes. Copy it explicitly instead of depending on what the tracer
+# happened to include.
+COPY --from=builder --chown=nextjs:nodejs /app/payload-cms/scripts/clear-totp.mjs ./payload-cms/scripts/clear-totp.mjs
 
 # Set the correct permission for prerender cache
 RUN mkdir -p payload-cms/.next

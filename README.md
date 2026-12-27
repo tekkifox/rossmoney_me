@@ -155,7 +155,8 @@ docker compose -f docker-compose.deploy.yml config
 Note: `docker-compose.deploy.yml` mirrors the deployed stack and is kept here for review
 and `docker compose config` validation. The stack the host actually runs is declared in
 the fleet's `infrastructure-as-code` repository and applied by Ansible, not from this
-repository; `cms-publish.yml` only asks the fleet to pull and recreate it. The older
+repository; `cms-publish.yml` bumps the image digest pin there through a merge request,
+then asks the fleet to pull and recreate the stack. The older
 `docker-compose.portainer.yml` is stale (it still defines a `mongo` service,
 `ports: 8082:8082` and a `mongo-data` volume) and must not be used for deployment.
 
@@ -186,6 +187,16 @@ ARCHVIEW_SCOPE=archview:read
 # 32 random bytes, base64 (`openssl rand -base64 32`); encrypts secrets in the
 # ArchView sources collection.
 ARCHVIEW_SECRET_KEY=your-archview-secret-key
+
+# Admin two-factor authentication. Optional key material for encrypting
+# authenticator secrets at rest (`openssl rand -base64 32`); when unset it is
+# derived from PAYLOAD_SECRET. Leave the two switches unset in normal
+# operation: TOTP_BREAK_GLASS=1 skips the second factor at login (and logs each
+# skip), TOTP_REQUIRED=1 refuses logins without an enrolment. See
+# payload-cms/README.md, "Admin two-factor authentication".
+# TOTP_ENCRYPTION_KEY=
+# TOTP_BREAK_GLASS=
+# TOTP_REQUIRED=
 
 # Host sampling runs on exactly one deployment. Give each deployment its own
 # short HOST_SAMPLER_INSTANCE and point HOST_SAMPLER_OWNER at the one allowed
@@ -288,31 +299,65 @@ deployment is a Vercel preview of the same app, not a container, so the `dev` an
 tags it used to push had no consumer. The workflow that built them and the Compose file that
 named the `dev` tag have both been removed.
 
-Publishing the production image does not deploy it by talking to Portainer. `cms-publish.yml`
-ends by joining the tailnet and running, over SSH, a single `fleet-deploy` command on the
-fleet's `mgmt` host. The deploy seat there pulls and recreates the named stack on the named
-host, and refuses a stack its host does not declare, so a stack has to exist in the fleet
-inventory before this job can deploy it.
+Publishing the production image does not deploy it by talking to Portainer. The
+`deploy` job in `cms-publish.yml` first reads the compose file
+`ansible/files/stacks/rossmoney/rossmoney-cms/compose.yaml` from the fleet's
+`infrastructure-as-code` GitLab project (project `89411107`) at `main`. The image is
+digest-pinned there, so a fresh build cannot deploy until that pin changes.
 
-The job does not call the fleet's reusable deploy workflow: that workflow lives in a private
+If the compose file already pins the digest the build produced, the pin step does nothing.
+If the pin is behind, the pin step creates a branch in the IaC repository, commits the
+updated compose file (keeping the readable `:latest` tag beside the new digest), and opens
+a merge request to `main`. It waits for that merge request's pipeline (up to about fifteen
+minutes), merges it, and exits. If the merge request pipeline fails, the job fails and
+prints the GitLab pipeline and merge request URLs.
+
+Whether or not the pin changed, the job then joins the tailnet and asks the deploy seat,
+over SSH (the deploy-hop forced command), to deploy the `rossmoney-cms` stack on the
+`rossmoney` host. The IaC deploy playbook syncs the stack's plain compose file from
+updated `main` before pull/up, so the single-stack deploy picks up the new digest. The
+seat accepts only hosts and stacks in its own allowlist, refuses a stack the host does not
+declare, and supplies the deploy source credential when it forwards the request. This
+repository holds only the seat key, and the job names the seat and the stack. A stack has
+to exist in the fleet inventory before this job can deploy it.
+
+The deploy job needs four repository secrets:
+
+- `IAC_TOKEN` — a GitLab token with write access to project `89411107` (the
+  `infrastructure-as-code` repository), used to open and merge the pin merge request;
+- `TS_AUTHKEY` — a reusable ephemeral tailnet auth key for the runner;
+- `DEPLOY_SEAT_SSH_KEY` — the private half of the CI key the deploy seat accepts;
+- `DEPLOY_SEAT_KNOWN_HOSTS` — the deploy seat's pinned host keys.
+
+Until these secrets exist in this repository the deploy step fails; the image build and its
+publish to ghcr.io still succeed. The job only runs on `main`, so the first push to `main`
+after the secrets are added is the real proof that the deploy works. The deploy job does
+not call the fleet's reusable deploy workflow: that workflow lives in a private
 repository, and GitHub refuses to load a workflow in a public repository that calls a
-reusable workflow in a private one, so the call would fail before any job ran. The steps
-here are a small copy of it — one SSH command — and the seat does the
-validation.
-
-The job needs two repository secrets:
-
-- `DEPLOY_SSH_KEY` — the private half of the deploy-only key installed on `mgmt`;
-- `DEPLOY_SEAT_HOST` — the seat's address, kept out of this repository because it is
-  public and must not publish a real hostname.
-
-Until `DEPLOY_SSH_KEY` exists in this repository the deploy step fails; the image build and
-its publish to ghcr.io still succeed. The job only runs on `main`, so the first push to `main`
-after the key is added is the real proof that the deploy works.
+reusable workflow in a private one, so the call would fail before any job ran. The SSH
+step is a small copy of it — one command — and the seat does the validation. The pin bump
+is handled directly through the GitLab API so the merge request stays visible in the IaC
+repository.
 
 Dangling image cleanup is handled by watchtower on the host, with
 `WATCHTOWER_CLEANUP=true` on a weekly schedule. Nothing in this repository prunes
 Docker images, and no worker or service unit needs installing for it.
+
+### Clearing an admin's second factor
+
+If an admin loses their authenticator and their recovery codes, clear the factor
+inside the running production container. The script is plain Node and uses the
+database URI the container already has, so it does not need the missing `next`
+dependency that the tsx variant requires:
+
+```bash
+podman exec rossmoney-cms node /app/payload-cms/scripts/clear-totp.mjs --email admin@example.com
+podman exec rossmoney-cms node /app/payload-cms/scripts/clear-totp.mjs --email admin@example.com --apply
+```
+
+The first command is a dry run; `--apply` deletes the credential and every
+recovery code and clears Payload's password lockout, after which the admin signs
+in with the password and re-enrols at `/admin/totp`. No restart is needed.
 
 ## Notes
 
