@@ -20,7 +20,7 @@ services:
       - payload-media:/app/payload-cms/public/media:rw
 
   mongo:
-    image: mongo:9
+    image: mongo:9@sha256:798193aa1672bb8afd04afd2d1cca5db88e9f2f4a269215e984fbb9ecebcdee5
     restart: unless-stopped
     env_file:
       - stack.env

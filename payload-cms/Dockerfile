@@ -5,7 +5,7 @@
 # pnpm workspace settings live there now.
 #   docker build -f payload-cms/Dockerfile .
 
-FROM node:26.14.0-alpine AS base
+FROM node:26.14.0-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS base
 
 # Node 26 no longer bundles corepack, so install it from npm at a pinned version
 # before it is used. The pnpm version itself comes from `packageManager` in
