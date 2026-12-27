@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'payload-cms/**'
+      - 'docker-compose.yml'
+      - 'docker-compose.portainer.yml'
       - 'package.json'
       - 'patches/**'
       - 'pnpm-lock.yaml'
@@ -16,6 +18,8 @@ on:
       - dev
     paths:
       - 'payload-cms/**'
+      - 'docker-compose.yml'
+      - 'docker-compose.portainer.yml'
       - 'package.json'
       - 'patches/**'
       - 'pnpm-lock.yaml'
@@ -56,6 +60,13 @@ jobs:
       # stage would not carry. See payload-cms/Dockerfile.
       - name: Check the image copies pnpm patches
         run: node payload-cms/scripts/check-dockerfile-patches.mjs
+
+      # Plain Node, no install: rejects a mutable base image in the Dockerfile
+      # or the mongo service in either production compose file.
+      - name: Check production image bases are digest-pinned
+        run: |
+          node payload-cms/scripts/check-image-pins.mjs --self-test
+          node payload-cms/scripts/check-image-pins.mjs
 
       # There is a root package.json now, so Corepack resolves pnpm's version
       # from `packageManager` at the repository root.
